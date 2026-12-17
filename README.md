@@ -6,7 +6,7 @@
 
 **Google Maps verilerini hızlı ve kolay bir şekilde dışa aktarın.**
 
-<img width="602" height="636" alt="Ekran görüntüsü 2026-06-30 001354" src="https://github.com/user-attachments/assets/039c493c-5711-4665-8abb-3d4d2427ec86" />
+<img width="619" height="747" alt="Ekran Resmi 2026-12-18 01 06 21" src="https://github.com/user-attachments/assets/0ba979bd-1ff1-4d7d-ad2e-435eddad6f90" />
 
 ## 🇬🇧 English (summary)
 
