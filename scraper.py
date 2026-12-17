@@ -1,3 +1,4 @@
+import os
 import time
 import random
 import re
@@ -6,6 +7,7 @@ import threading
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.service import Service
@@ -16,6 +18,30 @@ from webdriver_manager.chrome import ChromeDriverManager
 
 
 class GoogleMapsScraper:
+
+    # Çıkarılabilecek alanlar (UI checkbox'ları bunlardan üretilir).
+    # key: sonuç sözlüğündeki anahtar, default: varsayılan seçim.
+    FIELD_DEFS = [
+        ("İsim", False),
+        ("Kategori", False),
+        ("Puan", False),
+        ("Yorum Sayısı", False),
+        ("Adres", True),
+        ("Telefon", True),
+        ("E-posta", True),
+        ("Website", True),
+        ("Google Maps URL", False),
+        ("Çalışma Saatleri", False),
+        ("Bugün Açık mı", False),
+        ("Fiyat Seviyesi", False),
+        ("İşletme Durumu", False),
+        ("Place Kimliği", False),
+        ("Plus Code", False),
+        ("Aranan Terim", False),
+        ("Aranan Konum", False),
+    ]
+    ALL_FIELDS = [k for k, _ in FIELD_DEFS]
+    DEFAULT_FIELDS = [k for k, d in FIELD_DEFS if d]
 
     SEL = {
         "feed": [
@@ -71,6 +97,23 @@ class GoogleMapsScraper:
             "a[aria-label*='website']",
             "a[aria-label*='Website']",
         ],
+        "plus_code": [
+            "button[data-item-id='oloc'] div.Io6YTe",
+            "button[data-item-id='oloc']",
+            "button[aria-label*='Plus code']",
+            "button[aria-label*='Artı kodu']",
+            "button[aria-label*='Plus Code']",
+        ],
+        "hours_button": [
+            "button[data-item-id*='oh']",
+            "button[aria-label*='saat']",
+            "button[aria-label*='Hours']",
+            "button[aria-label*='hours']",
+            "span[aria-label*='Açık']",
+            "span[aria-label*='Kapalı']",
+            "span[aria-label*='Open']",
+            "span[aria-label*='Closed']",
+        ],
     }
 
     def __init__(self, headless: bool = False,
@@ -112,6 +155,26 @@ class GoogleMapsScraper:
                 continue
         return ""
 
+    def _resolve_chromedriver(self):
+        """webdriver-manager bazı ortamlarda yanlış dosya döndürebiliyor; exe'yi doğrula."""
+        try:
+            path = ChromeDriverManager().install()
+        except Exception as e:
+            self._log(f"ChromeDriver indirilemedi ({e}); Selenium Manager denenecek.")
+            return None
+        if not path:
+            return None
+        path = os.path.abspath(path)
+        if os.path.isfile(path) and path.lower().endswith('.exe'):
+            return path
+        base = path if os.path.isdir(path) else os.path.dirname(path)
+        for root, _, files in os.walk(base):
+            for name in files:
+                if name.lower() == 'chromedriver.exe':
+                    return os.path.join(root, name)
+        self._log("ChromeDriver exe bulunamadı; Selenium Manager denenecek.")
+        return None
+
     def _build_driver(self):
         opts = webdriver.ChromeOptions()
         if self.headless:
@@ -133,8 +196,20 @@ class GoogleMapsScraper:
             "profile.default_content_setting_values.notifications": 2
         })
 
-        service = Service(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=opts)
+        driver_path = self._resolve_chromedriver()
+        try:
+            if driver_path:
+                service = Service(driver_path)
+                driver = webdriver.Chrome(service=service, options=opts)
+            else:
+                driver = webdriver.Chrome(options=opts)
+        except OSError as e:
+            # WinError 193: webdriver-manager yanlış dosya döndürdüyse Selenium Manager'a düş.
+            if driver_path:
+                self._log(f"ChromeDriver başlatılamadı ({e}); Selenium Manager denenecek.")
+                driver = webdriver.Chrome(options=opts)
+            else:
+                raise
 
         driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
             "source": "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})"
@@ -177,6 +252,39 @@ class GoogleMapsScraper:
         urls: list[str] = []
         seen: set[str] = set()
 
+        def harvest() -> None:
+            for sel in self.SEL["place_links"]:
+                try:
+                    links = self.driver.find_elements(By.CSS_SELECTOR, sel)
+                    for a in links:
+                        href = a.get_attribute("href") or ""
+                        if "/maps/place/" in href and href not in seen:
+                            seen.add(href)
+                            clean = href.split("?")[0]
+                            urls.append(clean)
+                    if links:
+                        return
+                except StaleElementReferenceException:
+                    continue
+
+        def reached_end() -> bool:
+            try:
+                body_text = (self.driver.find_element(By.TAG_NAME, "body").text or "").lower()
+            except Exception:
+                body_text = ""
+            markers = [
+                "listenin sonuna ulaştınız",
+                "listenin sonuna ulastiniz",
+                "you've reached the end of the list",
+                "you’ve reached the end of the list",
+                "reached the end of the list",
+                "başka sonuç yok",
+                "baska sonuc yok",
+                "no more results",
+                "can't find any more results",
+            ]
+            return any(m in body_text for m in markers)
+
         self._log("Sonuç paneli bekleniyor…")
 
         feed = None
@@ -197,22 +305,15 @@ class GoogleMapsScraper:
         last_count = 0
 
         while self.running and len(urls) < max_count:
-            for sel in self.SEL["place_links"]:
-                try:
-                    links = self.driver.find_elements(By.CSS_SELECTOR, sel)
-                    for a in links:
-                        href = a.get_attribute("href") or ""
-                        if "/maps/place/" in href and href not in seen:
-                            seen.add(href)
-                            clean = href.split("?")[0]
-                            urls.append(clean)
-                    break
-                except StaleElementReferenceException:
-                    continue
-
+            harvest()
             self._log(f"Toplanan URL: {len(urls)} / kaydırılıyor…")
 
             if len(urls) >= max_count:
+                break
+
+            if reached_end():
+                harvest()
+                self._log("Liste sonuna ulaşıldı.")
                 break
 
             if len(urls) == last_count:
@@ -221,26 +322,32 @@ class GoogleMapsScraper:
                 no_new_streak = 0
             last_count = len(urls)
 
-            if no_new_streak >= 4:
-                self._log("Daha fazla sonuç yok.")
+            if no_new_streak >= 8:
+                harvest()
+                self._log("Daha fazla yeni sonuç gelmedi.")
                 break
 
             try:
-                self.driver.execute_script("arguments[0].scrollBy(0, 2000)", feed)
+                self.driver.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight", feed)
+                self.driver.execute_script("arguments[0].scrollBy(0, 3000)", feed)
             except Exception:
-                try:
-                    items = self.driver.find_elements(
-                        By.CSS_SELECTOR, "div[role='feed'] > div"
-                    )
-                    if items:
-                        self.driver.execute_script(
-                            "arguments[0].scrollIntoView()", items[-1]
-                        )
-                except Exception:
-                    break
+                pass
 
-            time.sleep(random.uniform(1.8, 2.8))
+            try:
+                items = self.driver.find_elements(By.CSS_SELECTOR, "div[role='feed'] > div")
+                if items:
+                    self.driver.execute_script("arguments[0].scrollIntoView()", items[-1])
+            except Exception:
+                pass
 
+            try:
+                feed.send_keys(Keys.END)
+            except Exception:
+                pass
+
+            time.sleep(random.uniform(1.8, 3.0) if no_new_streak < 3 else random.uniform(2.5, 4.0))
+
+        harvest()
         return urls[:max_count]
 
     def _extract_place(self, url: str, driver=None) -> dict | None:
@@ -283,10 +390,24 @@ class GoogleMapsScraper:
             current_url = d.current_url
             data["Google Maps URL"] = current_url
 
+            # --- Kolay ek alanlar (koordinat hariç) ---
+            data["Plus Code"] = self._extract_field("plus_code", self.SEL["plus_code"], driver=d)
+            if not data["Plus Code"]:
+                data["Plus Code"] = self._extract_plus_code(driver=d)
+
+            hours, open_now = self._extract_hours(driver=d)
+            data["Çalışma Saatleri"] = hours
+            data["Bugün Açık mı"] = open_now
+
+            data["Fiyat Seviyesi"] = self._extract_price_level(driver=d)
+            data["İşletme Durumu"] = self._extract_business_status(driver=d)
+            data["Place Kimliği"] = self._extract_place_id(current_url or url, driver=d)
+            data["E-posta"] = self._extract_email(driver=d)
+
             return data
 
         except Exception as e:
-            self._log(f"  ⚠ Hata: {str(e)[:80]}")
+            self._log(f"  ! Hata: {str(e)[:80]}")
             return None
 
     def _get_attr_from_label(self, pattern: str, driver=None) -> str:
@@ -364,44 +485,350 @@ class GoogleMapsScraper:
 
         return value
 
-    def search(self, query: str, location: str,
+    def _extract_plus_code(self, driver=None) -> str:
+        d = driver or self.driver
+        # Aria-label içinde Plus Code / Artı kodu geçebilir
+        try:
+            btns = d.find_elements(By.CSS_SELECTOR, "button[aria-label]")
+            for b in btns:
+                label = (b.get_attribute("aria-label") or "").strip()
+                low = label.lower()
+                if "plus code" in low or "artı kodu" in low or "arti kodu" in low:
+                    val = label.split(":", 1)[-1].strip()
+                    val = re.sub(r"^(plus code|artı kodu|arti kodu)\s*", "", val, flags=re.I).strip()
+                    return val[:80]
+        except Exception:
+            pass
+        # Metin içinde plus code paterni (ör. "X4QH+9R İstanbul")
+        try:
+            body = d.find_element(By.TAG_NAME, "body").text or ""
+            m = re.search(r"\b([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}(?:\s+[^\n,]+)?)\b", body)
+            if m:
+                return m.group(1).strip()[:80]
+        except Exception:
+            pass
+        return ""
+
+    def _extract_hours(self, driver=None) -> tuple[str, str]:
+        d = driver or self.driver
+        hours = ""
+        open_now = ""
+        # data-item-id='oh' butonu/genelde saat bilgisi taşır
+        try:
+            candidates = []
+            for sel in self.SEL["hours_button"]:
+                try:
+                    candidates.extend(d.find_elements(By.CSS_SELECTOR, sel))
+                except Exception:
+                    continue
+            seen = set()
+            for el in candidates:
+                try:
+                    label = (el.get_attribute("aria-label") or "").strip()
+                    text = (el.text or "").strip()
+                    key = (label, text)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    blob = " ".join([x for x in [label, text] if x]).strip()
+                    if not blob:
+                        continue
+                    low = blob.lower()
+                    # açık/kapalı durumu
+                    if not open_now:
+                        if any(k in low for k in ["şu anda açık", "su anda acik", "açık", "acik", "open now", "open"]):
+                            # "açık" çok genel olmasın diye saat/kapanış bağlamı ara
+                            if any(k in low for k in ["açık", "acik", "open", "kapan", "close", "saat", "hour"]):
+                                open_now = "Açık"
+                        if any(k in low for k in ["şu anda kapalı", "su anda kapali", "kapalı", "kapali", "closed now", "closed"]):
+                            open_now = "Kapalı"
+                        if "geçici olarak kapalı" in low or "temporarily closed" in low:
+                            open_now = "Geçici olarak kapalı"
+                        if "kalıcı olarak kapalı" in low or "permanently closed" in low:
+                            open_now = "Kalıcı olarak kapalı"
+                    # saat detayı
+                    if not hours and ("saat" in low or "hour" in low or re.search(r"\b\d{1,2}[:.]\d{2}\b", blob)):
+                        hours = blob.replace("\n", " | ").strip()
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        # sayfa metninden açık/kapalı yedeği
+        if not open_now:
+            try:
+                body = (d.find_element(By.TAG_NAME, "body").text or "").lower()
+                if "geçici olarak kapalı" in body or "temporarily closed" in body:
+                    open_now = "Geçici olarak kapalı"
+                elif "kalıcı olarak kapalı" in body or "permanently closed" in body:
+                    open_now = "Kalıcı olarak kapalı"
+                elif "şu anda açık" in body or "open now" in body:
+                    open_now = "Açık"
+                elif "şu anda kapalı" in body or "closed now" in body:
+                    open_now = "Kapalı"
+            except Exception:
+                pass
+        # saatleri fazla uzatma
+        hours = re.sub(r"\s+", " ", hours).strip()[:220]
+        return hours, open_now
+
+    def _extract_price_level(self, driver=None) -> str:
+        d = driver or self.driver
+        # aria-label veya görünen fiyat seviyesi (₺₺, $$, €€€ gibi)
+        try:
+            # aria-label öncelikli
+            for el in d.find_elements(By.CSS_SELECTOR, "[aria-label]"):
+                label = (el.get_attribute("aria-label") or "").strip()
+                if not label:
+                    continue
+                m = re.search(r"(fiyat|price)[^\w$₺€£]*([₺$€£]{1,4})", label, flags=re.I)
+                if m:
+                    return m.group(2)
+                if re.fullmatch(r"[₺$€£]{1,4}", label):
+                    return label
+            # kısa metinlerde sembol
+            for el in d.find_elements(By.CSS_SELECTOR, "span, div"):
+                try:
+                    txt = (el.text or "").strip()
+                except Exception:
+                    continue
+                if not txt or len(txt) > 20:
+                    continue
+                if re.fullmatch(r"[₺$€£]{1,4}(\s*[-–]\s*[₺$€£]{1,4})?", txt):
+                    # tek sembol çok genel olabilir; bağlamı kontrol et
+                    parent_txt = ""
+                    try:
+                        parent_txt = (el.find_element(By.XPATH, "..").text or "")
+                    except Exception:
+                        pass
+                    if len(txt) >= 2 or "fiyat" in parent_txt.lower() or "price" in parent_txt.lower():
+                        return txt
+        except Exception:
+            pass
+        return ""
+
+    def _extract_business_status(self, driver=None) -> str:
+        d = driver or self.driver
+        patterns = [
+            (r"geçici olarak kapalı|temporarily closed", "Geçici olarak kapalı"),
+            (r"kalıcı olarak kapalı|permanently closed", "Kalıcı olarak kapalı"),
+            (r"yeni sahibi tarafından işletiliyor|under new ownership", "Yeni sahibi tarafından işletiliyor"),
+        ]
+        try:
+            body = (d.find_element(By.TAG_NAME, "body").text or "")
+            low = body.lower()
+            for pat, label in patterns:
+                if re.search(pat, low):
+                    return label
+            # "Açık" / "Kapalı" saat durumu işletme durumu değil; onu ayrıca döndürüyoruz.
+        except Exception:
+            pass
+        return ""
+
+    def _extract_place_id(self, url: str, driver=None) -> str:
+        d = driver or self.driver
+        candidates = []
+        if url:
+            candidates.append(url)
+        try:
+            cur = d.current_url or ""
+            if cur:
+                candidates.append(cur)
+        except Exception:
+            pass
+        # sayfa kaynağında da Place ID/CID geçebilir
+        page = ""
+        try:
+            page = d.page_source or ""
+        except Exception:
+            pass
+        # 1) ChIJ place id / !1s...
+        for src in candidates + ([page[:200000]] if page else []):
+            m = re.search(r"!1s(ChI[A-Za-z0-9_\-]+)", src)
+            if m:
+                return m.group(1)
+            m = re.search(r"(ChI[A-Za-z0-9_\-]{10,})", src)
+            if m:
+                return m.group(1)
+        # 2) CID (0x...:0x...)
+        for src in candidates + ([page[:200000]] if page else []):
+            m = re.search(r"!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)", src)
+            if m:
+                return m.group(1)
+            m = re.search(r"(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)", src)
+            if m:
+                return m.group(1)
+        # 3) URL'den ftid/ludocid parametresi
+        for src in candidates:
+            try:
+                q = urllib.parse.urlparse(src)
+                params = urllib.parse.parse_qs(q.query)
+                for key in ("ftid", "ludocid", "cid"):
+                    if key in params and params[key]:
+                        return str(params[key][0])
+            except Exception:
+                continue
+        return ""
+
+    def _extract_email(self, driver=None) -> str:
+        """Panel metni/baglantilarindan e-posta bulur (varsa). Google Maps'te cogu isletmede bulunmaz."""
+        d = driver or self.driver
+        try:
+            emails = d.execute_script(r"""
+                const out = [];
+                const re = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/ig;
+                const skip = /(example\.com|sentry|google|gstatic|googleapis|schema\.org|w3\.org)/i;
+                for (const a of Array.from(document.querySelectorAll('a[href^="mailto:"]'))) {
+                    const href = (a.getAttribute('href') || '').replace(/^mailto:/i,'').split('?')[0].trim();
+                    if (href && !skip.test(href)) out.push(href);
+                }
+                const nodes = Array.from(document.querySelectorAll('[aria-label], button, a, div'));
+                for (const el of nodes.slice(0, 350)) {
+                    const txt = ((el.getAttribute && (el.getAttribute('aria-label')||el.getAttribute('href')||el.getAttribute('data-item-id')||'')) + ' ' + (el.innerText||el.textContent||'')).trim();
+                    if (!txt || txt.length > 350) continue;
+                    const m = txt.match(re);
+                    if (m) for (const x of m) if (!skip.test(x)) out.push(x);
+                }
+                return Array.from(new Set(out));
+            """)
+            for e in (emails or []):
+                e = str(e).strip()
+                if e and "@" in e and "." in e.split("@")[-1]:
+                    return e
+        except Exception:
+            pass
+        return ""
+
+    def _extract_place_details(self, url: str) -> dict:
+        result = {"Website": "", "Telefon": "", "Adres": "", "E-posta": ""}
+        try:
+            resp = requests.get(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+                timeout=10,
+            )
+            html = resp.text
+            patterns = {
+                "Website": [r'"website"\s*:\s*"([^"]+)"', r'data-url="(https?://[^"]+)"'],
+                "Telefon": [r'"phone"\s*:\s*"([^"]+)"', r'"formatted_phone_number"\s*:\s*"([^"]+)"'],
+                "Adres":   [r'"address"\s*:\s*"([^"]+)"', r'"formatted_address"\s*:\s*"([^"]+)"'],
+                "E-posta": [r'"email"\s*:\s*"([^"@]+@[^"]+)"', r'mailto:([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})'],
+            }
+            for field, pats in patterns.items():
+                for pat in pats:
+                    m = re.search(pat, html, re.IGNORECASE)
+                    if m:
+                        val = m.group(1).replace("\\u0026", "&").replace("\\/", "/")
+                        result[field] = val.strip()
+                        break
+        except Exception:
+            pass
+        return result
+
+    def search(self, query: str = "", location: str = "", locations: list[str] | None = None,
+               queries: list[str] | None = None,
                max_results: int = 20, language: str = "tr",
                threads: int = 1) -> list[dict]:
         self.running = True
         self.results = []
+        seen_urls: set[str] = set()
+        seen_places: set[str] = set()
 
-        search_query = f"{query} {location}"
-        encoded = urllib.parse.quote(search_query)
-        maps_url = f"https://www.google.com/maps/search/{encoded}/?hl={language}"
+        loc_list = [x.strip() for x in (locations or []) if str(x).strip()]
+        if not loc_list and str(location or "").strip():
+            loc_list = [str(location).strip()]
+        if not loc_list:
+            loc_list = [""]
 
-        self._log("Google Maps'e bağlanılıyor…")
-        self.driver.get(maps_url)
-        time.sleep(3)
-        self._handle_consent()
-        time.sleep(1.5)
+        query_list = [x.strip() for x in (queries or []) if str(x).strip()]
+        if not query_list and str(query or "").strip():
+            query_list = [str(query).strip()]
+        if not query_list:
+            query_list = [""]
 
-        place_urls = self._collect_urls(max_results)
-        total = len(place_urls)
-        self._log(f"{total} yer bulundu. Detaylar çekiliyor…")
+        tasks = []
+        for q in query_list:
+            for loc in loc_list:
+                tasks.append((q, loc))
+        # aynı aramayı tekrar etme
+        deduped = []
+        seen_tasks = set()
+        for q, loc in tasks:
+            k = (q.lower(), loc.lower())
+            if k in seen_tasks:
+                continue
+            seen_tasks.add(k)
+            deduped.append((q, loc))
+        tasks = deduped
 
-        if threads <= 1 or total <= 1:
-            for idx, purl in enumerate(place_urls, 1):
-                if not self.running:
-                    break
-                self._log(f"[{idx}/{total}] İşleniyor…")
-                record = self._extract_place(purl)
-                if record:
-                    self.results.append(record)
-                    if self.on_result:
-                        self.on_result(record, len(self.results))
-                time.sleep(random.uniform(0.8, 1.8))
-        else:
-            self._search_multi(place_urls, threads)
+        for task_idx, (q, loc) in enumerate(tasks, 1):
+            if not self.running:
+                break
+
+            remaining = max_results - len(self.results)
+            if remaining <= 0:
+                break
+
+            search_query = f"{q} {loc}".strip()
+            encoded = urllib.parse.quote(search_query)
+            maps_url = f"https://www.google.com/maps/search/{encoded}/?hl={language}"
+
+            self._log(f"[{task_idx}/{len(tasks)}] Google Maps'e bağlanılıyor: {search_query}")
+            self.driver.get(maps_url)
+            time.sleep(3)
+            self._handle_consent()
+            time.sleep(1.5)
+
+            place_urls = self._collect_urls(remaining)
+            # global dedupe
+            filtered_urls = []
+            for u in place_urls:
+                if u in seen_urls:
+                    continue
+                seen_urls.add(u)
+                filtered_urls.append(u)
+            place_urls = filtered_urls
+
+            total = len(place_urls)
+            self._log(f"{total} yeni yer bulundu ({q or 'arama'} / {loc or 'konumsuz'}). Detaylar çekiliyor…")
+
+            def accept_record(record: dict) -> bool:
+                # kaynak bilgisi
+                if "Aranan Terim" in self.ALL_FIELDS:
+                    record.setdefault("Aranan Terim", q)
+                if "Aranan Konum" in self.ALL_FIELDS:
+                    record.setdefault("Aranan Konum", loc)
+
+                key = (record.get("Place Kimliği") or "").strip().lower() or (record.get("Google Maps URL") or "").strip().lower()
+                if not key:
+                    key = "|".join([
+                        (record.get("İsim") or "").strip().lower(),
+                        (record.get("Adres") or "").strip().lower(),
+                        (record.get("Telefon") or "").strip().lower(),
+                    ])
+                if key in seen_places:
+                    return False
+                seen_places.add(key)
+                self.results.append(record)
+                if self.on_result:
+                    self.on_result(record, len(self.results))
+                return True
+
+            if threads <= 1 or total <= 1:
+                for idx, purl in enumerate(place_urls, 1):
+                    if not self.running or len(self.results) >= max_results:
+                        break
+                    self._log(f"[{len(self.results) + 1}/{max_results}] İşleniyor… ({q} / {loc})")
+                    record = self._extract_place(purl)
+                    if record and len(self.results) < max_results:
+                        accept_record(record)
+                    time.sleep(random.uniform(0.8, 1.8))
+            else:
+                self._search_multi(place_urls, threads, max_results=max_results, accept_record=accept_record)
 
         self._log(f"Tamamlandı ✓  {len(self.results)} kayıt")
         return self.results
 
-    def _search_multi(self, urls: list[str], max_workers: int):
+    def _search_multi(self, urls: list[str], max_workers: int, max_results: int | None = None, accept_record=None):
         total = len(urls)
         lock = threading.Lock()
         idx = [0]
@@ -416,17 +843,25 @@ class GoogleMapsScraper:
                     with lock:
                         if idx[0] >= total:
                             break
+                        if max_results is not None and len(self.results) >= max_results:
+                            break
                         url = urls[idx[0]]
                         idx[0] += 1
                     try:
                         record = self._extract_place(url, driver=local_driver)
                         if record:
                             with lock:
-                                self.results.append(record)
+                                if max_results is not None and len(self.results) >= max_results:
+                                    break
+                                if accept_record:
+                                    accept_record(record)
+                                else:
+                                    self.results.append(record)
+                                    done = len(self.results)
+                                    if self.on_result:
+                                        self.on_result(record, done)
                                 done = len(self.results)
-                                if self.on_result:
-                                    self.on_result(record, done)
-                                self._log(f"[{done}/{total}] İşleniyor… ({max_workers} thread)")
+                                self._log(f"[{done}/{max_results or total}] İşleniyor… ({max_workers} thread)")
                     except Exception as e:
                         self._log(f"  ⚠ Hata: {str(e)[:60]}")
             finally:

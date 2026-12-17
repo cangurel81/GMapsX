@@ -1,5 +1,6 @@
 import os
 import sys
+import csv
 import threading
 import subprocess
 from datetime import datetime
@@ -64,14 +65,23 @@ C_GREEN       = "059669"
 C_BORDER      = "E5E7EB"
 C_BORDER_HDR  = "161B22"
 
-COLUMNS = [
+# Varsayılan/export edilebilir alanlar (scraper.FIELD_DEFS ile uyumlu tutulur)
+ALL_FIELDS = [
     "İsim", "Kategori", "Puan", "Yorum Sayısı", "Adres",
-    "Telefon", "Website", "Google Maps URL",
+    "Telefon", "E-posta", "Website", "Google Maps URL",
+    "Çalışma Saatleri", "Bugün Açık mı", "Fiyat Seviyesi",
+    "İşletme Durumu", "Place Kimliği", "Plus Code",
+    "Aranan Terim", "Aranan Konum",
+]
+DEFAULT_FIELDS = [
+    "Telefon", "Adres", "E-posta", "Website",
 ]
 
 COL_WIDTHS = {
     "İsim": 32, "Kategori": 18, "Puan": 8, "Yorum Sayısı": 13,
-    "Adres": 44, "Telefon": 18, "Website": 38, "Google Maps URL": 22,
+    "Adres": 44, "Telefon": 18, "Website": 34, "Google Maps URL": 24,
+    "Çalışma Saatleri": 34, "Bugün Açık mı": 16, "Fiyat Seviyesi": 12,
+    "İşletme Durumu": 22, "Place Kimliği": 28, "Plus Code": 18,
 }
 
 
@@ -87,24 +97,27 @@ def _fill(hex_color: str) -> PatternFill:
 class ExcelExporter:
 
     def export(self, data: list[dict], filepath: str,
-               query: str = "", location: str = "") -> Path:
+               query: str = "", location: str = "", columns: list[str] | None = None,
+               multi: bool = False) -> Path:
+        cols = [c for c in (columns or ALL_FIELDS) if c in ALL_FIELDS] or list(ALL_FIELDS)
         wb = openpyxl.Workbook()
-        self._build_results_sheet(wb.active, data, query, location)
+        self._build_results_sheet(wb.active, data, query, location, cols, multi)
         self._build_summary_sheet(wb, data, query, location)
         path = Path(filepath)
         wb.save(path)
         return path
 
-    def _build_results_sheet(self, ws, data, query, location):
+    def _build_results_sheet(self, ws, data, query, location, columns: list[str],
+                             multi: bool = False):
         ws.title = "Sonuçlar"
         ws.sheet_view.showGridLines = False
 
-        n_cols = len(COLUMNS)
+        n_cols = len(columns)
 
         ws.merge_cells(start_row=1, start_column=1,
                        end_row=1, end_column=n_cols)
         title_cell = ws.cell(row=1, column=1,
-                             value="GMapsX – Sonuçlar")
+                             value="GMapsX - Sonuçlar")
         title_cell.font = Font(name="Segoe UI", bold=True, size=15,
                                color="FFFFFF")
         title_cell.fill = _fill(C_HEADER)
@@ -112,8 +125,9 @@ class ExcelExporter:
                                          indent=2)
         ws.row_dimensions[1].height = 38
 
+        split = max(1, n_cols // 2)
         ws.merge_cells(start_row=2, start_column=1,
-                       end_row=2, end_column=n_cols // 2)
+                       end_row=2, end_column=split)
         meta = ws.cell(
             row=2, column=1,
             value=f"Arama: {query}   |   Konum: {location}   |   "
@@ -124,9 +138,9 @@ class ExcelExporter:
         meta.alignment = Alignment(horizontal="left", vertical="center",
                                    indent=2)
 
-        ws.merge_cells(start_row=2, start_column=n_cols // 2 + 1,
+        ws.merge_cells(start_row=2, start_column=split + 1,
                        end_row=2, end_column=n_cols)
-        count_cell = ws.cell(row=2, column=n_cols // 2 + 1,
+        count_cell = ws.cell(row=2, column=split + 1,
                              value=f"Toplam  {len(data)}  kayıt")
         count_cell.font = Font(name="Segoe UI", bold=True, size=10,
                                color=C_HEADER_DARK)
@@ -139,7 +153,7 @@ class ExcelExporter:
 
         HDR_ROW = 4
         thin_hdr = Side(style="medium", color=C_HEADER_DARK)
-        for col_idx, col_name in enumerate(COLUMNS, 1):
+        for col_idx, col_name in enumerate(columns, 1):
             cell = ws.cell(row=HDR_ROW, column=col_idx, value=col_name)
             cell.font = Font(name="Segoe UI", bold=True, size=9.5,
                              color="FFFFFF")
@@ -153,12 +167,34 @@ class ExcelExporter:
             )
         ws.row_dimensions[HDR_ROW].height = 28
 
-        for r_idx, record in enumerate(data, HDR_ROW + 1):
+        r_idx = HDR_ROW + 1
+        current_group = None
+        for record in data:
+            group = None
+            if multi:
+                group = (
+                    str(record.get("Aranan Terim", "")).strip(),
+                    str(record.get("Aranan Konum", "")).strip(),
+                )
+                if group != current_group:
+                    current_group = group
+                    group_label = "  •  ".join(x for x in group if x) or "Genel"
+                    ws.merge_cells(start_row=r_idx, start_column=1,
+                                   end_row=r_idx, end_column=n_cols)
+                    gc = ws.cell(row=r_idx, column=1, value=group_label)
+                    gc.font = Font(name="Segoe UI", bold=True, size=10,
+                                   color="FFFFFF")
+                    gc.fill = _fill(C_HEADER_DARK)
+                    gc.alignment = Alignment(horizontal="left", vertical="center",
+                                             indent=2)
+                    ws.row_dimensions[r_idx].height = 24
+                    r_idx += 1
+
             even = (r_idx - HDR_ROW) % 2 == 0
             bg = C_BG_EVEN if even else C_BG_ODD
             b = _border(C_BORDER)
 
-            for c_idx, col_name in enumerate(COLUMNS, 1):
+            for c_idx, col_name in enumerate(columns, 1):
                 value = record.get(col_name, "")
                 cell = ws.cell(row=r_idx, column=c_idx, value=value)
                 cell.font = Font(name="Segoe UI", size=9, color=C_TEXT_DARK)
@@ -174,12 +210,12 @@ class ExcelExporter:
                     cell.alignment = Alignment(horizontal="right",
                                                vertical="center")
 
-                if col_name == "Website" and value and value.startswith("http"):
+                if col_name == "Website" and value and str(value).startswith("http"):
                     cell.hyperlink = value
                     cell.font = Font(name="Segoe UI", size=9,
                                      color=C_LINK, underline="single")
 
-                if col_name == "Google Maps URL" and value and value.startswith("http"):
+                if col_name == "Google Maps URL" and value and str(value).startswith("http"):
                     cell.hyperlink = value
                     cell.value = "Haritada Gör"
                     cell.font = Font(name="Segoe UI", size=9,
@@ -188,18 +224,20 @@ class ExcelExporter:
                                                vertical="center")
 
             ws.row_dimensions[r_idx].height = 21
+            r_idx += 1
 
-        for c_idx, col_name in enumerate(COLUMNS, 1):
+        last_data_row = r_idx - 1
+
+        for c_idx, col_name in enumerate(columns, 1):
             ws.column_dimensions[get_column_letter(c_idx)].width = (
-                COL_WIDTHS.get(col_name, 15)
+                COL_WIDTHS.get(col_name, 18)
             )
 
         ws.freeze_panes = ws.cell(row=HDR_ROW + 1, column=1)
 
-        last_col_letter = get_column_letter(n_cols)
-        ws.auto_filter.ref = (
-            f"A{HDR_ROW}:{last_col_letter}{HDR_ROW + len(data)}"
-        )
+        if last_data_row >= HDR_ROW:
+            last_col_letter = get_column_letter(n_cols)
+            ws.auto_filter.ref = f"A{HDR_ROW}:{last_col_letter}{last_data_row}"
 
     def _build_summary_sheet(self, wb, data, query, location):
         ws = wb.create_sheet("Özet")
@@ -325,6 +363,72 @@ class App(ctk.CTk):
 
         self._build_ui()
 
+
+    def _selected_fields(self) -> list[str]:
+        selected = [name for name in ALL_FIELDS if self._field_vars.get(name) and self._field_vars[name].get()]
+        return selected or list(DEFAULT_FIELDS)
+
+    def _split_multi(self, raw: str) -> list[str]:
+        return [x.strip() for x in raw.replace("\n", ";").split(";") if x.strip()]
+
+    def _multi_mode(self) -> bool:
+        # Birden fazla konum veya işletme türü girildiyse çıktı gruplanır.
+        return (len(self._split_multi(self._query_var.get())) > 1 or
+                len(self._split_multi(self._loc_var.get())) > 1)
+
+    def _sorted_data(self) -> list[dict]:
+        # Çoklu aramada Aranan Terim -> Aranan Konum sırasıyla grupla.
+        # Tek aramada kullanıcı geliş sırasını koru.
+        if not self._multi_mode():
+            return list(self._data)
+        return sorted(
+            self._data,
+            key=lambda d: (
+                str(d.get("Aranan Terim", "")).casefold(),
+                str(d.get("Aranan Konum", "")).casefold(),
+            ),
+        )
+
+    def _export_columns(self) -> list[str]:
+        cols = self._selected_fields()
+        if self._multi_mode():
+            # Hangi terim/konumdan geldiği görünür olsun: iki sütunu zorla ekle.
+            cols = [c for c in ALL_FIELDS
+                    if c in cols or c in ("Aranan Terim", "Aranan Konum")]
+        return cols
+
+    def _default_file_name(self, ext: str) -> str:
+        def slug(raw: str) -> str:
+            parts = self._split_multi(raw)
+            s = "-".join(parts) if parts else "arama"
+            for ch in ("\\", "/", ":", "*", "?", '"', "<", ">", "|"):
+                s = s.replace(ch, "")
+            return s.replace(" ", "_")[:48]
+        ts = datetime.now().strftime("%Y%m%d_%H%M")
+        return f"{slug(self._query_var.get())}_{slug(self._loc_var.get())}_{ts}.{ext}"
+
+    def _set_all_fields(self, value: bool):
+        for var in self._field_vars.values():
+            var.set(value)
+        if not value:
+            for name in DEFAULT_FIELDS:
+                self._field_vars[name].set(True)
+        self._refresh_columns()
+
+    def _set_default_fields(self):
+        for name, var in self._field_vars.items():
+            var.set(name in DEFAULT_FIELDS)
+        self._refresh_columns()
+
+    def _refresh_columns(self):
+        cols = self._selected_fields()
+        if hasattr(self, "_tree"):
+            self._tree["columns"] = cols
+            for col in cols:
+                self._tree.heading(col, text=col)
+                self._tree.column(col, width=COL_WIDTHS.get(col, 120),
+                                  minwidth=70, stretch=False)
+        return cols
     def _build_ui(self):
         content = ctk.CTkFrame(self, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=10, pady=(22, 8))
@@ -356,24 +460,26 @@ class App(ctk.CTk):
 
         ctk.CTkLabel(section, text="İşletme türü / anahtar kelime",
                       text_color=FG_MUTED, font=FONT_MAIN).pack(anchor="w")
-        self._query_var = tk.StringVar(value="restoran")
+        self._query_var = tk.StringVar(value="restoran; yazılım")
         entry(section, self._query_var).pack(fill="x", pady=(2, 8))
 
-        ctk.CTkLabel(section, text="Konum",
+        ctk.CTkLabel(section, text="Konum(lar)  (; ile ayır)",
                       text_color=FG_MUTED, font=FONT_MAIN).pack(anchor="w")
-        self._loc_var = tk.StringVar(value="İstanbul")
-        entry(section, self._loc_var).pack(fill="x", pady=(2, 8))
+        self._loc_var = tk.StringVar(value="ataşehir; arnavutköy")
+        entry(section, self._loc_var).pack(fill="x", pady=(2, 2))
+        ctk.CTkLabel(section, text="Örn: Ataşehir; Arnavutköy",
+                      text_color=FG_MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(0, 8))
 
         ctk.CTkLabel(section, text="Maksimum sonuç",
                       text_color=FG_MUTED, font=FONT_MAIN).pack(anchor="w")
         row = ctk.CTkFrame(section, fg_color="transparent")
         row.pack(fill="x", pady=(2, 6))
-        self._max_var = tk.IntVar(value=20)
-        self._max_lbl = ctk.CTkLabel(row, text="20", text_color=FG_PRIMARY,
-                                      font=FONT_BOLD, width=30)
+        self._max_var = tk.IntVar(value=1000)
+        self._max_lbl = ctk.CTkLabel(row, text="1000", text_color=FG_PRIMARY,
+                                      font=FONT_BOLD, width=48)
         self._max_lbl.pack(side="right")
         ctk.CTkSlider(
-            row, from_=5, to=200, number_of_steps=195,
+            row, from_=1, to=100000, number_of_steps=99999,
             variable=self._max_var, orientation="horizontal",
             fg_color="#1c2128", progress_color=FG_MUTED,
             button_color=BG_HOVER, button_hover_color=BG_SURFACE,
@@ -384,8 +490,8 @@ class App(ctk.CTk):
                       text_color=FG_MUTED, font=FONT_MAIN).pack(anchor="w")
         row2 = ctk.CTkFrame(section, fg_color="transparent")
         row2.pack(fill="x", pady=(2, 6))
-        self._thread_var = tk.IntVar(value=3)
-        self._thread_lbl = ctk.CTkLabel(row2, text="3", text_color=FG_PRIMARY,
+        self._thread_var = tk.IntVar(value=10)
+        self._thread_lbl = ctk.CTkLabel(row2, text="10", text_color=FG_PRIMARY,
                                          font=FONT_BOLD, width=30)
         self._thread_lbl.pack(side="right")
         ctk.CTkSlider(
@@ -407,13 +513,31 @@ class App(ctk.CTk):
             text_color=FG_PRIMARY, corner_radius=4,
         ).pack(fill="x", pady=(2, 8))
 
-        self._headless_var = tk.BooleanVar(value=False)
+        self._headless_var = tk.BooleanVar(value=True)
         ctk.CTkCheckBox(
             section, text="Arka planda çalıştır (headless)",
             variable=self._headless_var,
             fg_color=BG_INPUT, hover_color=BG_HOVER,
             text_color=FG_MUTED, font=FONT_MAIN,
         ).pack(anchor="w", pady=(2, 0))
+
+        btn_row = ctk.CTkFrame(section, fg_color="transparent")
+        btn_row.pack(fill="x", pady=(10, 0))
+
+        self._start_btn = ctk.CTkButton(
+            btn_row, text="▶   Aramayı Başlat", command=self.start_scraping,
+            fg_color=BG_INPUT, hover_color=BG_HOVER,
+            text_color=FG_PRIMARY, font=FONT_BOLD, corner_radius=4,
+        )
+        self._start_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+        self._stop_btn = ctk.CTkButton(
+            btn_row, text="⏹   Durdur", command=self.stop_scraping,
+            fg_color=BG_INPUT, hover_color=BG_HOVER,
+            text_color=FG_PRIMARY, font=FONT_BOLD, corner_radius=4,
+            state="disabled",
+        )
+        self._stop_btn.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
 
     def _build_buttons(self, parent):
@@ -422,26 +546,47 @@ class App(ctk.CTk):
 
         tk.Frame(section, bg="#1c2128", height=1).pack(fill="x")
 
+        ctk.CTkLabel(section, text="ALINACAK VERİLER",
+                      text_color=FG_PRIMARY,
+                      font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(4, 6))
+        hdr = ctk.CTkFrame(section, fg_color="transparent")
+        hdr.pack(fill="x")
+        ctk.CTkButton(
+            hdr, text="Tümü", width=46, height=22,
+            fg_color=BG_SURFACE, hover_color=BG_HOVER,
+            text_color=FG_MUTED, font=("Segoe UI", 10),
+            command=lambda: self._set_all_fields(True)
+        ).pack(side="right", padx=(4, 0))
+        ctk.CTkButton(
+            hdr, text="Temel", width=52, height=22,
+            fg_color=BG_SURFACE, hover_color=BG_HOVER,
+            text_color=FG_MUTED, font=("Segoe UI", 10),
+            command=self._set_default_fields
+        ).pack(side="right")
+
+        self._field_vars: dict[str, tk.BooleanVar] = {}
+        grid = ctk.CTkFrame(section, fg_color="transparent")
+        grid.pack(fill="x", pady=(4, 8))
+        for i, name in enumerate(ALL_FIELDS):
+            var = tk.BooleanVar(value=(name in DEFAULT_FIELDS))
+            self._field_vars[name] = var
+            cb = ctk.CTkCheckBox(
+                grid, text=name, variable=var,
+                fg_color=BG_INPUT, hover_color=BG_HOVER,
+                text_color=FG_MUTED, font=("Segoe UI", 10),
+                checkbox_width=16, checkbox_height=16,
+            )
+            cb.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 6), pady=1)
+        grid.grid_columnconfigure(0, weight=1)
+        grid.grid_columnconfigure(1, weight=1)
+
+        tk.Frame(section, bg="#1c2128", height=1).pack(fill="x", pady=(4, 0))
+
         ctk.CTkLabel(section, text="İŞLEMLER",
                       text_color=FG_PRIMARY,
                       font=("Segoe UI", 12, "bold")).pack(anchor="w", pady=(4, 14))
 
         btn_pad = {"fill": "x", "pady": 3}
-
-        self._start_btn = ctk.CTkButton(
-            section, text="▶   Aramayı Başlat", command=self.start_scraping,
-            fg_color=BG_INPUT, hover_color=BG_HOVER,
-            text_color=FG_PRIMARY, font=FONT_BOLD, corner_radius=4,
-        )
-        self._start_btn.pack(**btn_pad)
-
-        self._stop_btn = ctk.CTkButton(
-            section, text="⏹   Durdur", command=self.stop_scraping,
-            fg_color=BG_INPUT, hover_color=BG_HOVER,
-            text_color=FG_PRIMARY, font=FONT_BOLD, corner_radius=4,
-            state="disabled",
-        )
-        self._stop_btn.pack(**btn_pad)
 
         self._export_btn = ctk.CTkButton(
             section, text="📊   Excel'e Aktar", command=self.export_excel,
@@ -466,6 +611,14 @@ class App(ctk.CTk):
             state="disabled",
         )
         self._export_txt_btn.pack(**btn_pad)
+
+        self._export_csv_btn = ctk.CTkButton(
+            section, text="📋   CSV'e Aktar", command=self.export_csv,
+            fg_color=BG_SURFACE, hover_color=BG_HOVER,
+            text_color=FG_PRIMARY, font=FONT_BOLD, corner_radius=4,
+            state="disabled",
+        )
+        self._export_csv_btn.pack(**btn_pad)
 
         ctk.CTkButton(
             section, text="🗑   Sonuçları Temizle", command=self.clear_results,
@@ -525,6 +678,7 @@ class App(ctk.CTk):
         self._export_btn.configure(state="disabled")
         self._export_pdf_btn.configure(state="disabled")
         self._export_txt_btn.configure(state="disabled")
+        self._export_csv_btn.configure(state="disabled")
         self._progress.start()
 
         max_res   = int(self._max_var.get())
@@ -532,6 +686,12 @@ class App(ctk.CTk):
         headless  = self._headless_var.get()
         lang_key  = self._lang_var.get()
         lang_code = self.LANGUAGES.get(lang_key, "tr")
+        locations = self._split_multi(loc)
+        if not locations:
+            locations = [loc]
+        queries = self._split_multi(query)
+        if not queries:
+            queries = [query]
 
         def _run():
             try:
@@ -543,8 +703,8 @@ class App(ctk.CTk):
                 self._set_status("Chrome başlatılıyor…")
                 self._scraper.setup_driver()
                 self._scraper.search(
-                    query=query,
-                    location=loc,
+                    queries=queries,
+                    locations=locations,
                     max_results=max_res,
                     language=lang_code,
                     threads=threads,
@@ -573,6 +733,7 @@ class App(ctk.CTk):
             self._export_btn.configure(state="normal")
             self._export_pdf_btn.configure(state="normal")
             self._export_txt_btn.configure(state="normal")
+            self._export_csv_btn.configure(state="normal")
         self._set_status(f"Tamamlandı ✓  {n} kayıt bulundu.")
         if self._scraper:
             threading.Thread(target=self._scraper.close, daemon=True).start()
@@ -586,16 +747,14 @@ class App(ctk.CTk):
 
     def clear_results(self):
         self._data.clear()
+        self._status_var.set("Sonuçlar temizlendi.")
 
     def export_excel(self):
         if not self._data:
             messagebox.showwarning("Uyarı", "Dışa aktarılacak veri yok.")
             return
 
-        q   = self._query_var.get().strip().replace(" ", "_")
-        loc = self._loc_var.get().strip().replace(" ", "_")
-        ts  = datetime.now().strftime("%Y%m%d_%H%M")
-        default_name = f"{q}_{loc}_{ts}.xlsx"
+        default_name = self._default_file_name("xlsx")
 
         path = filedialog.asksaveasfilename(
             defaultextension=".xlsx",
@@ -608,11 +767,15 @@ class App(ctk.CTk):
             return
 
         try:
+            cols = self._export_columns()
+            data = self._sorted_data()
             exporter = ExcelExporter()
             saved = exporter.export(
-                self._data, path,
+                data, path,
                 query=self._query_var.get(),
                 location=self._loc_var.get(),
+                columns=cols,
+                multi=self._multi_mode(),
             )
             messagebox.showinfo(
                 "Başarılı",
@@ -630,15 +793,63 @@ class App(ctk.CTk):
                 f"Dosya oluşturulurken hata:\n{exc}"
             )
 
+    def export_csv(self):
+        if not self._data:
+            messagebox.showwarning("Uyarı", "Dışa aktarılacak veri yok.")
+            return
+
+        default_name = self._default_file_name("csv")
+
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV Dosyası", "*.csv"),
+                       ("Tüm Dosyalar", "*.*")],
+            initialfile=default_name,
+            title="CSV Dosyasını Kaydet",
+        )
+        if not path:
+            return
+
+        try:
+            cols = self._export_columns()
+            multi = self._multi_mode()
+            current_group = None
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f, delimiter=";")
+                writer.writerow(cols)
+                for rec in self._sorted_data():
+                    if multi:
+                        group = (
+                            str(rec.get("Aranan Terim", "")).strip(),
+                            str(rec.get("Aranan Konum", "")).strip(),
+                        )
+                        if group != current_group:
+                            current_group = group
+                            label = "  •  ".join(x for x in group if x) or "Genel"
+                            writer.writerow([f"### {label}"])
+                    writer.writerow([rec.get(c, "") for c in cols])
+            messagebox.showinfo(
+                "Başarılı",
+                f"Veriler kaydedildi:\n{path}\n\nToplam {len(self._data)} kayıt."
+            )
+            try:
+                subprocess.Popen(
+                    ["explorer", "/select,", str(path).replace("/", "\\")]
+                )
+            except Exception:
+                pass
+        except Exception as exc:
+            messagebox.showerror(
+                "CSV Hatası",
+                f"Dosya oluşturulurken hata:\n{exc}"
+            )
+
     def export_txt(self):
         if not self._data:
             messagebox.showwarning("Uyarı", "Dışa aktarılacak veri yok.")
             return
 
-        q   = self._query_var.get().strip().replace(" ", "_")
-        loc = self._loc_var.get().strip().replace(" ", "_")
-        ts  = datetime.now().strftime("%Y%m%d_%H%M")
-        default_name = f"{q}_{loc}_{ts}.txt"
+        default_name = self._default_file_name("txt")
 
         path = filedialog.asksaveasfilename(
             defaultextension=".txt",
@@ -651,10 +862,22 @@ class App(ctk.CTk):
             return
 
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("\t".join(COLUMNS) + "\n")
-                for rec in self._data:
-                    row = [str(rec.get(c, "")) for c in COLUMNS]
+            cols = self._export_columns()
+            multi = self._multi_mode()
+            current_group = None
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write("\t".join(cols) + "\n")
+                for rec in self._sorted_data():
+                    if multi:
+                        group = (
+                            str(rec.get("Aranan Terim", "")).strip(),
+                            str(rec.get("Aranan Konum", "")).strip(),
+                        )
+                        if group != current_group:
+                            current_group = group
+                            label = "  •  ".join(x for x in group if x) or "Genel"
+                            f.write(f"### {label}\n")
+                    row = [str(rec.get(c, "")).replace("\t", " ") for c in cols]
                     f.write("\t".join(row) + "\n")
             messagebox.showinfo(
                 "Başarılı",
@@ -686,10 +909,7 @@ class App(ctk.CTk):
             )
             return
 
-        q   = self._query_var.get().strip().replace(" ", "_")
-        loc = self._loc_var.get().strip().replace(" ", "_")
-        ts  = datetime.now().strftime("%Y%m%d_%H%M")
-        default_name = f"{q}_{loc}_{ts}.pdf"
+        default_name = self._default_file_name("pdf")
 
         path = filedialog.asksaveasfilename(
             defaultextension=".pdf",
@@ -735,23 +955,28 @@ class App(ctk.CTk):
             pdf.cell(0, 6, f"Toplam {len(self._data)} kayit", ln=True)
             pdf.ln(4)
 
-            col_w = [50, 30, 12, 18, 55, 30, 50, 35]
+            cols = self._export_columns()
+            usable = 277
+            col_w = [max(14, int(usable * max(8, len(c)*2 + 8) / sum(max(8, len(x)*2 + 8) for x in cols))) for c in cols]
+            scale = usable / max(1, sum(col_w))
+            col_w = [max(10, int(w * scale)) for w in col_w]
+            col_w[-1] += usable - sum(col_w)
             pdf.set_font(font_name, "B", 7)
-            for i, col_name in enumerate(COLUMNS):
-                pdf.cell(col_w[i], 7, col_name, border=1)
+            for i, col_name in enumerate(cols):
+                pdf.cell(col_w[i], 7, str(col_name)[:18], border=1)
             pdf.ln()
 
             pdf.set_font(font_name, "", 7)
-            for rec in self._data:
-                for i, col_name in enumerate(COLUMNS):
+            for rec in self._sorted_data():
+                for i, col_name in enumerate(cols):
                     val = str(rec.get(col_name, ""))[:40]
                     pdf.cell(col_w[i], 6, val, border=1)
                 pdf.ln()
                 if pdf.get_y() > 270:
                     pdf.add_page()
                     pdf.set_font(font_name, "B", 7)
-                    for i, col_name in enumerate(COLUMNS):
-                        pdf.cell(col_w[i], 7, col_name, border=1)
+                    for i, col_name in enumerate(cols):
+                        pdf.cell(col_w[i], 7, str(col_name)[:18], border=1)
                     pdf.ln()
                     pdf.set_font(font_name, "", 7)
 
