@@ -4,113 +4,118 @@
 ![Python](https://img.shields.io/badge/python-3.10+-blue?style=flat&logo=python)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat)
 
-**Google Maps verilerini hızlı ve kolay bir şekilde dışa aktarın.**
+**Google Maps i?letme verilerini toplay?n, se?in ve d??a aktar?n.**
 
 <img width="619" height="747" alt="Ekran Resmi 2026-12-18 01 06 21" src="https://github.com/user-attachments/assets/0ba979bd-1ff1-4d7d-ad2e-435eddad6f90" />
 
-## 🇬🇧 English (summary)
+## English (summary)
 
-GMapsX is a Windows desktop app that searches Google Maps for businesses by type and location and
-exports the results — name, category, rating, review count, address, phone, website and Maps URL —
-to Excel, PDF or TSV. CustomTkinter UI, Selenium scraper, 1–20 concurrent threads, 27 UI languages,
-5–200 results per run.
+GMapsX is a Windows desktop app that searches Google Maps for businesses by location and keyword and exports the results to Excel, CSV, PDF, or TXT. It supports multiple locations/keywords (`;` separated) in a single grouped export, selectable data fields (phone, e-mail, address, website, hours, and more), 1-20 concurrent threads, 27 UI/search languages, and up to 100,000 results per run.
 
-**[Download GMapsX.exe](https://github.com/cangurel81/GMapsX/releases/latest/download/GMapsX.exe)** ·
-Requires Python 3.10+ and Chrome when run from source (`pip install -r requirements.txt`, `python main.py`).
-MIT licensed. For educational and research use only — respect Google's Terms of Service.
+**[Download GMapsX.exe](https://github.com/cangurel81/GMapsX/releases/latest/download/GMapsX.exe)** ? Requires Python 3.10+ and Google Chrome when run from source (`pip install -r requirements.txt`, `python main.py`). MIT licensed. For educational and research use only ? respect Google's Terms of Service.
 
 ---
 
-GMapsX, Google Maps'te arama yaparak işletmelerin ad, kategori, puan, yorum sayısı, adres, telefon, website ve Google Maps URL bilgilerini toplayıp Excel, PDF veya TXT olarak dışa aktaran masaüstü uygulamasıdır.
+GMapsX, Google Maps'te arama yaparak i?letme bilgilerini toplar; hangi alanlar?n al?naca??n? se?tirir ve sonu?lar? Excel, CSV, PDF veya TXT olarak d??a aktar?r.
 
-> ⚠️ **Sorumluluk Reddi:** Bu araç yalnızca eğitim ve araştırma amaçlıdır. Kullanımı tamamen kullanıcının sorumluluğundadır. Google Maps kullanım şartlarını inceleyiniz. Ticari amaçla veya Google'ın hizmet şartlarını ihlal edecek şekilde kullanılması önerilmez.
+> **Sorumluluk Reddi:** Bu ara? yaln?zca e?itim ve ara?t?rma ama?l?d?r. Kullan?m? tamamen kullan?c?n?n sorumlulu?undad?r. Google Maps kullan?m ?artlar?n? inceleyiniz. Ticari ama?la veya Google'?n hizmet ?artlar?n? ihlal edecek ?ekilde kullan?lmas? ?nerilmez.
 
-## ⬇️ İndir
+## ?ndir
 
-[![Windows için indir](https://img.shields.io/badge/%C4%B0ndir-GMapsX.exe-2ea44f?style=for-the-badge&logo=windows)](https://github.com/cangurel81/GMapsX/releases/latest/download/GMapsX.exe)
+[![Windows i?in indir](https://img.shields.io/badge/%C4%B0ndir-GMapsX.exe-2ea44f?style=for-the-badge&logo=windows)](https://github.com/cangurel81/GMapsX/releases/latest/download/GMapsX.exe)
 
-Taşınabilir `.exe` — kurulum gerektirmez. İmzasız olduğu için Windows SmartScreen uyarısı gösterebilir: **More info → Run anyway**.
+Ta??nabilir `.exe` ? kurulum gerektirmez. ?mzas?z oldu?u i?in Windows SmartScreen uyar?s? g?sterebilir: **More info ? Run anyway**.
 
 ---
 
-## Özellikler
+## ?zellikler
 
-- 🔍 **Google Maps arama** — işletme türü ve konuma göre arama
-- ⚡ **Çoklu thread desteği** — 1-20 arası eş zamanlı thread ile hızlı veri toplama
-- 🌍 **27 dil desteği** — Türkçe, İngilizce, Almanca, Fransızca, Arapça, Çince, Japonca ve daha fazlası
-- 📊 **Excel export** — biçimlendirilmiş tablo + özet sayfası
-- 📄 **PDF export** — taşınabilir belge formatında rapor
-- 📝 **TXT export** — TSV formatında düz metin çıktısı
-- 🕵️ **Headless mod** — arka planda gösterimsiz çalıştırma
-- 🎯 **Maksimum sonuç kontrolü** — 5-200 arası sonuç sınırı
-- 🖤 **Minimal koyu tema** — göz yormayan CustomTkinter arayüz
+- **?oklu arama** ? birden fazla konumu ve/veya i?letme t?r?n? `;` ile ay?rarak tek seferde aray?n (?rn. `ata?ehir; arnavutk?y` / `restoran; yaz?l?m`)
+- **Gruplu ??kt?** ? ?oklu aramalarda sonu?lar tek dosyada `Aranan Terim` / `Aranan Konum` baz?nda d?zenli gruplar halinde kaydedilir
+- **Se?ilebilir veri alanlar?** ? hangi bilgilerin ?ekilece?ini checkbox ile se?in; export yaln?zca se?ili alanlar? i?erir
+- **Zengin veri alanlar?** ? telefon, e-posta, adres, website, ?al??ma saatleri, fiyat seviyesi, i?letme durumu, Google Maps URL, Place ID, Plus Code ve daha fazlas?
+- **?oklu export format?** ? Excel (`.xlsx`), CSV, PDF ve TXT (TSV)
+- **?oklu thread** ? 1-20 aras? e? zamanl? thread ile daha h?zl? toplama
+- **27 dil deste?i** ? T?rk?e, ?ngilizce, Almanca, Frans?zca, Arap?a, ?ince, Japonca ve daha fazlas?
+- **Headless mod** ? Chrome'u arka planda, g?r?nmeden ?al??t?rma
+- **Geni? sonu? limiti** ? arama ba??na 1 ile 100.000 aras? sonu? hedefi
+- **Tekrars?z kay?tlar** ? URL/Place ID/kay?t anahtar?na g?re yinelenen sonu?lar ay?klan?r
+- **Modern koyu aray?z** ? CustomTkinter ile sade koyu tema
 
-## Export Edilen Veriler
+## Al?nabilecek Veriler
 
-| Sütun | Açıklama |
-|-------|----------|
-| İsim | İşletme adı |
-| Kategori | İşletme kategorisi (restoran, kafe, otel vb.) |
-| Puan | Google puanı (1-5) |
-| Yorum Sayısı | Toplam değerlendirme sayısı |
-| Adres | Açık adres bilgisi |
-| Telefon | İletişim numarası |
-| Website | Web sitesi URL |
-| Google Maps URL | Google Maps profil bağlantısı |
+| Alan | A??klama |
+|------|----------|
+| ?sim | ??letme ad? |
+| Kategori | ??letme kategorisi (restoran, kafe, otel vb.) |
+| Puan | Google puan? (1-5) |
+| Yorum Say?s? | Toplam de?erlendirme say?s? |
+| Adres | A??k adres bilgisi |
+| Telefon | ?leti?im numaras? |
+| E-posta | ??letmenin e-posta adresi (varsa) |
+| Website | Web sitesi URL'si |
+| Google Maps URL | Google Maps profil ba?lant?s? |
+| ?al??ma Saatleri | Haftal?k ?al??ma saatleri (varsa) |
+| Bug?n A??k m? | G?ncel a??k/kapal? bilgisi (varsa) |
+| Fiyat Seviyesi | Fiyat seviyesi bilgisi (varsa) |
+| ??letme Durumu | ??letme durum bilgisi (varsa) |
+| Place Kimli?i | Google Place ID |
+| Plus Code | Plus Code (varsa) |
+
+> Not: `E-posta` gibi baz? alanlar Google Haritalar i?letme panelinde yer alm?yorsa bo? d?nebilir.
 
 ## Gereksinimler
 
 - **Python** 3.10+
-- **Chrome** tarayıcı (güncel sürüm)
-- İnternet bağlantısı
+- **Google Chrome** (g?ncel s?r?m)
+- ?nternet ba?lant?s?
 
 ## Kurulum
 
 ```bash
-# 1. Repoyu klonlayın
+# 1. Repoyu klonlay?n
 git clone https://github.com/cangurel81/GMapsX.git
 cd GMapsX
 
-# 2. Bağımlılıkları yükleyin
+# 2. Ba??ml?l?klar? y?kleyin
 pip install -r requirements.txt
 
-# 3. Çalıştırın
+# 3. ?al??t?r?n
 python main.py
 ```
 
-Exe olarak derlemek için `auto-py-to-exe` kullanabilir, `maps.ico` dosyasını "Additional Files" kısmına eklemeyi unutmayabilirsiniz.
+## Kullan?m
 
-## Kullanım
-
-1. **İşletme türü** — örn. `restoran`, `avukat`, `dişçi`, `kuaför`
-2. **Konum** — örn. `İstanbul`, `Ankara`, `Berlin`
-3. **Maksimum sonuç** — toplanacak maksimum işletme sayısı
-4. **Thread sayısı** — eş zamanlı çalışacak thread adedi
-5. **Dil** — Google Maps arayüz dili
-6. **▶ Aramayı Başlat** ile scraping başlar
-7. İşlem tamamlandığında Excel / PDF / TXT olarak dışa aktarın
+1. **??letme t?r? / anahtar kelime** ? ?rn. `restoran` veya birden fazla: `restoran; yaz?l?m`
+2. **Konum(lar)** ? ?rn. `Ata?ehir` veya birden fazla: `ata?ehir; arnavutk?y` (`;` ile ay?r?n)
+3. **Maksimum sonu?** ? toplanacak hedef sonu? say?s? (1-100.000)
+4. **E? zamanl? thread** ? ayn? anda ?al??acak thread say?s? (1-20)
+5. **Arama dili** ? Google Maps arama dili
+6. **ALINACAK VER?LER** b?l?m?nden d??a aktar?lacak alanlar? se?in
+7. **Aramay? Ba?lat** ile toplamay? ba?lat?n
+8. ??lem bitince **Excel / PDF / TXT / CSV** olarak d??a aktar?n
 
 ## Mimari
 
-```
-main.py          → CustomTkinter UI, export işlemleri
-scraper.py       → Selenium tabanlı scraping motoru
-maps.ico / .png  → Uygulama ikonu
-requirements.txt → Python bağımlılıkları
+```text
+main.py          ? CustomTkinter aray?z, alan se?imi, export i?lemleri
+scraper.py       ? Selenium tabanl? Google Maps scraping motoru
+maps.ico / .png  ? Uygulama ikonu
+requirements.txt ? Python ba??ml?l?klar?
 ```
 
 ## Teknolojiler
 
-- **Arayüz:** CustomTkinter (CTk)
-- **Scraping:** Selenium + ChromeDriver
-- **Export:** openpyxl (Excel), fpdf2 (PDF)
-- **Thread Yönetimi:** Python threading
-- **Tema:** Özel koyu gri renk paleti
+- **Aray?z:** CustomTkinter
+- **Scraping:** Selenium + ChromeDriver (Selenium Manager / webdriver-manager fallback)
+- **Export:** openpyxl (Excel), fpdf2 (PDF), CSV/TXT
+- **Thread Y?netimi:** Python threading
+- **Tema:** Koyu gri CustomTkinter aray?z?
 
-## Geliştirmeye Açık
+## Geli?tirmeye A??k
 
-Katkıda bulunmak, hata bildirmek veya öneri paylaşmak için **Issues** ve **Pull Requests** açık. Projeyi forklayıp geliştirebilirsiniz.
+Katk?da bulunmak, hata bildirmek veya ?neri payla?mak i?in **Issues** ve **Pull Requests** a??k. Projeyi forklay?p geli?tirebilirsiniz.
 
 ---
 
-**[WebAdHere Software](https://webadhere.com/)** &nbsp;·&nbsp; [GitHub @cangurel81](https://github.com/cangurel81)
+**[WebAdHere Software](https://webadhere.com/)** &nbsp;?&nbsp; [GitHub @cangurel81](https://github.com/cangurel81)

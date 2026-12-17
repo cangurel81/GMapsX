@@ -348,13 +348,10 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("GMapsX")
-        self.geometry("600x600")
+        self.geometry("600x700")
+        self.minsize(600, 700)
         self.resizable(False, False)
-        try:
-            self.iconbitmap(_resource_path("maps.ico"))
-            self.after(200, lambda: self.iconbitmap(_resource_path("maps.ico")))
-        except Exception:
-            pass
+        self._set_app_icon()
 
         self._data: list[dict] = []
         self._scraper: GoogleMapsScraper | None = None
@@ -363,6 +360,24 @@ class App(ctk.CTk):
 
         self._build_ui()
 
+    def _set_app_icon(self):
+        ico = _resource_path("maps.ico")
+        png = _resource_path("maps.png")
+        # Windows g?rev ?ubu?u/pencere ikonu i?in .ico; baz? ortamlarda PNG fallback.
+        try:
+            if os.path.exists(ico):
+                self.iconbitmap(ico)
+                self.iconbitmap(default=ico)
+                self.after(200, lambda: os.path.exists(ico) and self.iconbitmap(ico))
+        except Exception:
+            pass
+        try:
+            if os.path.exists(png):
+                img = tk.PhotoImage(file=png)
+                self._icon_img = img  # GC olmas?n
+                self.wm_iconphoto(True, img)
+        except Exception:
+            pass
 
     def _selected_fields(self) -> list[str]:
         selected = [name for name in ALL_FIELDS if self._field_vars.get(name) and self._field_vars[name].get()]
