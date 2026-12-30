@@ -12,7 +12,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.service import Service
 from selenium.common.exceptions import (
-    TimeoutException, StaleElementReferenceException
+    TimeoutException, StaleElementReferenceException, WebDriverException
 )
 from webdriver_manager.chrome import ChromeDriverManager
 
@@ -122,6 +122,7 @@ class GoogleMapsScraper:
         self.on_result = on_result
         self.on_log = on_log
         self.driver = None
+        self._worker_drivers: list = []
         self.running = False
         self.results: list[dict] = []
 
@@ -219,14 +220,35 @@ class GoogleMapsScraper:
     def setup_driver(self):
         self.driver = self._build_driver()
 
+    def _safe_get(self, url: str, driver=None):
+        """Bağlantı koptuğunda (RemoteDisconnected vb.) tarayıcıyı yeniden başlatıp tekrar dener."""
+        for attempt in range(3):
+            d = driver or self.driver
+            try:
+                d.get(url)
+                return d
+            except Exception as e:
+                if driver is not None or attempt == 2:
+                    raise
+                self._log(f"  ! Bağlantı koptu, tarayıcı yeniden başlatılıyor ({str(e)[:60]})")
+                try:
+                    self.driver.quit()
+                except Exception:
+                    pass
+                self.driver = self._build_driver()
+        return self.driver
+
     def close(self):
         self.running = False
-        if self.driver:
-            try:
-                self.driver.quit()
-            except Exception:
-                pass
-            self.driver = None
+        drivers = [self.driver] + list(self._worker_drivers)
+        self.driver = None
+        self._worker_drivers = []
+        for d in drivers:
+            if d:
+                try:
+                    d.quit()
+                except Exception:
+                    pass
 
     def _handle_consent(self, driver=None):
         d = driver or self.driver
@@ -728,6 +750,8 @@ class GoogleMapsScraper:
                queries: list[str] | None = None,
                max_results: int = 20, language: str = "tr",
                threads: int = 1) -> list[dict]:
+        if self.driver is None:
+            self.setup_driver()
         self.running = True
         self.results = []
         seen_urls: set[str] = set()
@@ -760,20 +784,24 @@ class GoogleMapsScraper:
             deduped.append((q, loc))
         tasks = deduped
 
+        # Çoklu konum/terimde kontenjanı ilçelere eşit böl: ilk ilçeler tümünü tüketmesin.
+        per_task = max(1, max_results // len(tasks)) if len(tasks) > 1 else max_results
+
         for task_idx, (q, loc) in enumerate(tasks, 1):
             if not self.running:
                 break
 
-            remaining = max_results - len(self.results)
+            remaining = min(max_results - len(self.results), per_task)
             if remaining <= 0:
                 break
+            task_cap = len(self.results) + remaining
 
             search_query = f"{q} {loc}".strip()
             encoded = urllib.parse.quote(search_query)
             maps_url = f"https://www.google.com/maps/search/{encoded}/?hl={language}"
 
             self._log(f"[{task_idx}/{len(tasks)}] Google Maps'e bağlanılıyor: {search_query}")
-            self.driver.get(maps_url)
+            self._safe_get(maps_url)
             time.sleep(3)
             self._handle_consent()
             time.sleep(1.5)
@@ -815,64 +843,91 @@ class GoogleMapsScraper:
 
             if threads <= 1 or total <= 1:
                 for idx, purl in enumerate(place_urls, 1):
-                    if not self.running or len(self.results) >= max_results:
+                    if not self.running or len(self.results) >= task_cap:
                         break
                     self._log(f"[{len(self.results) + 1}/{max_results}] İşleniyor… ({q} / {loc})")
                     record = self._extract_place(purl)
-                    if record and len(self.results) < max_results:
+                    if record and len(self.results) < task_cap:
                         accept_record(record)
                     time.sleep(random.uniform(0.8, 1.8))
             else:
-                self._search_multi(place_urls, threads, max_results=max_results, accept_record=accept_record)
+                self._search_multi(place_urls, threads, max_results=task_cap, accept_record=accept_record)
 
         self._log(f"Tamamlandı ✓  {len(self.results)} kayıt")
         return self.results
+
+    def _get_worker_driver(self, slot: int):
+        """Worker tarayıcılarını tüm arama boyunca yeniden kullan; her ilçede yeni Chrome açma."""
+        while len(self._worker_drivers) <= slot:
+            self._worker_drivers.append(None)
+        d = self._worker_drivers[slot]
+        if d is not None:
+            try:
+                _ = d.current_url  # bağlantı hâlâ canlı mı?
+            except Exception:
+                try:
+                    d.quit()
+                except Exception:
+                    pass
+                d = None
+        if d is None:
+            d = self._build_driver()
+            d.get("https://www.google.com/maps")
+            time.sleep(2)
+            self._handle_consent(driver=d)
+            self._worker_drivers[slot] = d
+        return d
 
     def _search_multi(self, urls: list[str], max_workers: int, max_results: int | None = None, accept_record=None):
         total = len(urls)
         lock = threading.Lock()
         idx = [0]
 
-        def worker_thread():
-            local_driver = self._build_driver()
-            try:
-                local_driver.get("https://www.google.com/maps")
-                time.sleep(2)
-                self._handle_consent(driver=local_driver)
-                while self.running:
-                    with lock:
-                        if idx[0] >= total:
-                            break
-                        if max_results is not None and len(self.results) >= max_results:
-                            break
-                        url = urls[idx[0]]
-                        idx[0] += 1
-                    try:
-                        record = self._extract_place(url, driver=local_driver)
-                        if record:
-                            with lock:
-                                if max_results is not None and len(self.results) >= max_results:
-                                    break
-                                if accept_record:
-                                    accept_record(record)
-                                else:
-                                    self.results.append(record)
-                                    done = len(self.results)
-                                    if self.on_result:
-                                        self.on_result(record, done)
-                                done = len(self.results)
-                                self._log(f"[{done}/{max_results or total}] İşleniyor… ({max_workers} thread)")
-                    except Exception as e:
-                        self._log(f"  ⚠ Hata: {str(e)[:60]}")
-            finally:
+        def worker_thread(slot: int):
+            local_driver = None
+            err_streak = 0
+            while self.running:
+                with lock:
+                    if idx[0] >= total:
+                        break
+                    if max_results is not None and len(self.results) >= max_results:
+                        break
+                    url = urls[idx[0]]
+                    idx[0] += 1
                 try:
-                    local_driver.quit()
-                except Exception:
-                    pass
+                    local_driver = self._get_worker_driver(slot)
+                    record = self._extract_place(url, driver=local_driver)
+                    err_streak = 0
+                    if record:
+                        with lock:
+                            if max_results is not None and len(self.results) >= max_results:
+                                break
+                            if accept_record:
+                                accept_record(record)
+                            else:
+                                self.results.append(record)
+                                done = len(self.results)
+                                if self.on_result:
+                                    self.on_result(record, done)
+                        done = len(self.results)
+                        self._log(f"[{done}/{max_results or total}] İşleniyor… ({max_workers} thread)")
+                except Exception as e:
+                    err_streak += 1
+                    self._log(f"  ! Hata: {str(e)[:60]}")
+                    if local_driver is not None:
+                        try:
+                            local_driver.quit()
+                        except Exception:
+                            pass
+                        self._worker_drivers[slot] = None
+                        local_driver = None
+                    if err_streak >= 3:
+                        self._log("  ! Üst üste bağlantı hatası; worker durduruldu.")
+                        break
 
         threads = []
-        for _ in range(min(max_workers, total)):
-            t = threading.Thread(target=worker_thread, daemon=True)
+        for slot in range(min(max_workers, total)):
+            t = threading.Thread(target=worker_thread, args=(slot,), daemon=True)
             t.start()
             threads.append(t)
         for t in threads:

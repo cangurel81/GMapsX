@@ -3,6 +3,7 @@ import sys
 import csv
 import threading
 import subprocess
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -757,8 +758,9 @@ class App(ctk.CTk):
     def _on_error(self, exc: Exception):
         self._on_done()
         err = str(exc)
+        detail = "\n".join(traceback.format_exc().strip().splitlines()[-6:])
         self._set_status(f"Hata: {err[:120]}")
-        messagebox.showerror("Hata", f"Scraping sırasında sorun oluştu:\n\n{err}")
+        messagebox.showerror("Hata", f"Scraping sırasında sorun oluştu:\n\n{err}\n\n{detail}")
 
     def clear_results(self):
         self._data.clear()
