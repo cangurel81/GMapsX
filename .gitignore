@@ -14,6 +14,7 @@ env/
 build/
 dist/
 *.spec
+!GMapsX.spec
 *.egg-info/
 
 # Çıktı dosyaları (Excel / PDF / TXT dışa aktarımları)
