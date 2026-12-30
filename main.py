@@ -363,7 +363,7 @@ class App(ctk.CTk):
     def _set_app_icon(self):
         ico = _resource_path("maps.ico")
         png = _resource_path("maps.png")
-        # Windows g?rev ?ubu?u/pencere ikonu i?in .ico; baz? ortamlarda PNG fallback.
+        # Windows görev çubuğu/pencere ikonu için .ico; bazı ortamlarda PNG fallback.
         try:
             if os.path.exists(ico):
                 self.iconbitmap(ico)
@@ -374,7 +374,7 @@ class App(ctk.CTk):
         try:
             if os.path.exists(png):
                 img = tk.PhotoImage(file=png)
-                self._icon_img = img  # GC olmas?n
+                self._icon_img = img  # GC olmasın
                 self.wm_iconphoto(True, img)
         except Exception:
             pass
